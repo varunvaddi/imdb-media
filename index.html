@@ -1,0 +1,719 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IMDb Movie Analytics Pipeline — Architecture</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Syne:wght@400;600;700;800&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0a0a0f;
+    --surface: #12121a;
+    --surface2: #1a1a26;
+    --border: #2a2a40;
+    --accent-orange: #ff6b2b;
+    --accent-blue: #3b82f6;
+    --accent-green: #22c55e;
+    --accent-purple: #a855f7;
+    --accent-yellow: #eab308;
+    --accent-teal: #14b8a6;
+    --accent-red: #ef4444;
+    --text: #e2e8f0;
+    --text-dim: #64748b;
+    --text-bright: #f8fafc;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: var(--bg); color: var(--text); font-family: 'Syne', sans-serif; min-height: 100vh; overflow-x: hidden; }
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image: linear-gradient(rgba(59,130,246,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(59,130,246,0.03) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+    z-index: 0;
+  }
+  .container { max-width: 1400px; margin: 0 auto; padding: 40px 24px; position: relative; z-index: 1; }
+
+  /* Header */
+  .header { text-align: center; margin-bottom: 60px; animation: fadeDown 0.8s ease both; }
+  .header-tag { display: inline-block; font-family: 'Space Mono', monospace; font-size: 11px; color: var(--accent-orange); letter-spacing: 3px; text-transform: uppercase; border: 1px solid var(--accent-orange); padding: 4px 12px; border-radius: 2px; margin-bottom: 20px; }
+  .header h1 { font-size: clamp(32px, 5vw, 64px); font-weight: 800; color: var(--text-bright); line-height: 1.1; margin-bottom: 12px; }
+  .header h1 span { color: var(--accent-orange); }
+  .header p { color: var(--text-dim); font-size: 16px; font-family: 'Space Mono', monospace; }
+
+  /* Metrics Bar */
+  .metrics-bar { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; margin-bottom: 60px; animation: fadeUp 0.8s ease 0.2s both; }
+  .metric-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px; text-align: center; position: relative; overflow: hidden; transition: transform 0.2s, border-color 0.2s; }
+  .metric-card:hover { transform: translateY(-2px); border-color: var(--accent-blue); }
+  .metric-card::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px; }
+  .metric-card.orange::before { background: var(--accent-orange); }
+  .metric-card.blue::before { background: var(--accent-blue); }
+  .metric-card.green::before { background: var(--accent-green); }
+  .metric-card.purple::before { background: var(--accent-purple); }
+  .metric-card.yellow::before { background: var(--accent-yellow); }
+  .metric-card.teal::before { background: var(--accent-teal); }
+  .metric-value { font-size: 28px; font-weight: 800; line-height: 1; margin-bottom: 4px; }
+  .metric-card.orange .metric-value { color: var(--accent-orange); }
+  .metric-card.blue .metric-value { color: var(--accent-blue); }
+  .metric-card.green .metric-value { color: var(--accent-green); }
+  .metric-card.purple .metric-value { color: var(--accent-purple); }
+  .metric-card.yellow .metric-value { color: var(--accent-yellow); }
+  .metric-card.teal .metric-value { color: var(--accent-teal); }
+  .metric-label { font-size: 10px; color: var(--text-dim); font-family: 'Space Mono', monospace; text-transform: uppercase; letter-spacing: 1px; }
+
+  /* Section titles */
+  .section-title { font-family: 'Space Mono', monospace; font-size: 11px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 3px; margin-bottom: 20px; display: flex; align-items: center; gap: 12px; }
+  .section-title::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+
+  /* Pipeline */
+  .pipeline { margin-bottom: 60px; animation: fadeUp 0.8s ease 0.3s both; }
+  .click-hint { font-family: 'Space Mono', monospace; font-size: 10px; color: var(--accent-orange); text-align: center; margin-bottom: 16px; opacity: 0.8; }
+  .pipeline-flow { display: flex; align-items: stretch; gap: 0; overflow-x: auto; padding-bottom: 8px; }
+  .pipeline-stage { flex: 1; min-width: 140px; display: flex; flex-direction: column; align-items: center; }
+  .stage-box { width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px 12px; text-align: center; position: relative; transition: all 0.25s; cursor: pointer; }
+  .stage-box:hover { transform: translateY(-6px); box-shadow: 0 12px 40px rgba(0,0,0,0.5); }
+  .stage-box:hover .stage-click-hint { opacity: 1; }
+  .stage-click-hint { font-family: 'Space Mono', monospace; font-size: 8px; color: var(--accent-orange); text-transform: uppercase; letter-spacing: 1px; margin-top: 6px; opacity: 0; transition: opacity 0.2s; }
+  .stage-icon { font-size: 24px; margin-bottom: 8px; }
+  .stage-phase { font-family: 'Space Mono', monospace; font-size: 9px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 4px; }
+  .stage-name { font-size: 13px; font-weight: 700; color: var(--text-bright); margin-bottom: 6px; }
+  .stage-service { font-family: 'Space Mono', monospace; font-size: 10px; padding: 2px 8px; border-radius: 3px; display: inline-block; margin-bottom: 6px; }
+  .stage-detail { font-size: 10px; color: var(--text-dim); line-height: 1.4; }
+  .stage-status { position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; background: var(--accent-green); border-radius: 50%; box-shadow: 0 0 6px var(--accent-green); animation: pulse 2s ease-in-out infinite; }
+  .stage-arrow { display: flex; align-items: center; padding: 0 4px; color: var(--text-dim); font-size: 18px; padding-top: 20px; flex-shrink: 0; }
+  .s1 { border-color: rgba(255,107,43,0.3); } .s1:hover { border-color: var(--accent-orange); } .s1 .stage-service { background: rgba(255,107,43,0.15); color: var(--accent-orange); }
+  .s2 { border-color: rgba(59,130,246,0.3); } .s2:hover { border-color: var(--accent-blue); } .s2 .stage-service { background: rgba(59,130,246,0.15); color: var(--accent-blue); }
+  .s3 { border-color: rgba(168,85,247,0.3); } .s3:hover { border-color: var(--accent-purple); } .s3 .stage-service { background: rgba(168,85,247,0.15); color: var(--accent-purple); }
+  .s4 { border-color: rgba(34,197,94,0.3); } .s4:hover { border-color: var(--accent-green); } .s4 .stage-service { background: rgba(34,197,94,0.15); color: var(--accent-green); }
+  .s5 { border-color: rgba(234,179,8,0.3); } .s5:hover { border-color: var(--accent-yellow); } .s5 .stage-service { background: rgba(234,179,8,0.15); color: var(--accent-yellow); }
+  .s6 { border-color: rgba(20,184,166,0.3); } .s6:hover { border-color: var(--accent-teal); } .s6 .stage-service { background: rgba(20,184,166,0.15); color: var(--accent-teal); }
+  .s7 { border-color: rgba(239,68,68,0.3); } .s7:hover { border-color: var(--accent-red); } .s7 .stage-service { background: rgba(239,68,68,0.15); color: var(--accent-red); }
+
+  /* Modal */
+  .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.85); z-index: 1000; align-items: center; justify-content: center; padding: 24px; backdrop-filter: blur(4px); }
+  .modal-overlay.active { display: flex; }
+  .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; max-width: 760px; width: 100%; max-height: 90vh; overflow-y: auto; position: relative; animation: modalIn 0.3s ease both; }
+  @keyframes modalIn { from { opacity: 0; transform: scale(0.95) translateY(10px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+  .modal-header { padding: 28px 28px 20px; border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--surface); border-radius: 16px 16px 0 0; z-index: 1; }
+  .modal-phase-tag { font-family: 'Space Mono', monospace; font-size: 10px; text-transform: uppercase; letter-spacing: 2px; color: var(--text-dim); margin-bottom: 8px; }
+  .modal-title { font-size: 26px; font-weight: 800; color: var(--text-bright); margin-bottom: 8px; }
+  .modal-service-tag { font-family: 'Space Mono', monospace; font-size: 11px; padding: 3px 10px; border-radius: 4px; display: inline-block; }
+  .modal-close { position: absolute; top: 20px; right: 20px; background: var(--surface2); border: 1px solid var(--border); color: var(--text-dim); width: 32px; height: 32px; border-radius: 8px; cursor: pointer; font-size: 18px; display: flex; align-items: center; justify-content: center; transition: all 0.2s; }
+  .modal-close:hover { border-color: var(--accent-red); color: var(--accent-red); }
+  .modal-body { padding: 24px 28px 28px; }
+  .modal-section { margin-bottom: 24px; }
+  .modal-section-title { font-family: 'Space Mono', monospace; font-size: 10px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 2px; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
+  .modal-section-title::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+  .modal-description { font-size: 14px; color: var(--text); line-height: 1.7; }
+  .modal-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 20px; }
+  .modal-stat { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 12px; text-align: center; }
+  .modal-stat-value { font-family: 'Space Mono', monospace; font-size: 20px; font-weight: 700; margin-bottom: 4px; }
+  .modal-stat-label { font-size: 10px; color: var(--text-dim); font-family: 'Space Mono', monospace; text-transform: uppercase; letter-spacing: 1px; }
+  .modal-steps { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+  .modal-step { display: flex; gap: 12px; align-items: flex-start; font-size: 13px; color: var(--text); line-height: 1.5; }
+  .modal-step-num { font-family: 'Space Mono', monospace; font-size: 11px; color: var(--text-dim); background: var(--surface2); border: 1px solid var(--border); border-radius: 4px; width: 24px; height: 24px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; margin-top: 1px; }
+  .use-cases { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+  .use-case { background: var(--surface2); border: 1px solid var(--border); border-radius: 8px; padding: 14px; border-left: 3px solid var(--accent-orange); transition: transform 0.15s; }
+  .use-case:hover { transform: translateX(2px); }
+  .use-case-industry { font-family: 'Space Mono', monospace; font-size: 9px; text-transform: uppercase; letter-spacing: 1px; color: var(--accent-orange); margin-bottom: 4px; }
+  .use-case-title { font-size: 13px; font-weight: 700; color: var(--text-bright); margin-bottom: 4px; }
+  .use-case-desc { font-size: 11px; color: var(--text-dim); line-height: 1.4; }
+  .decision-box { background: rgba(255,107,43,0.08); border: 1px solid rgba(255,107,43,0.25); border-radius: 8px; padding: 14px 16px; margin-top: 12px; }
+  .decision-label { font-family: 'Space Mono', monospace; font-size: 9px; color: var(--accent-orange); text-transform: uppercase; letter-spacing: 2px; margin-bottom: 4px; }
+  .decision-text { font-size: 12px; color: var(--text); line-height: 1.5; }
+
+  /* Bottom Grid */
+  .bottom-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 24px; margin-bottom: 60px; animation: fadeUp 0.8s ease 0.4s both; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 24px; }
+  .card-header { display: flex; align-items: center; gap: 10px; margin-bottom: 20px; }
+  .card-icon { font-size: 20px; }
+  .card-title { font-size: 15px; font-weight: 700; color: var(--text-bright); }
+  .card-subtitle { font-family: 'Space Mono', monospace; font-size: 10px; color: var(--text-dim); text-transform: uppercase; letter-spacing: 1px; }
+  .iteration { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+  .iteration:last-child { border-bottom: none; }
+  .iter-version { font-family: 'Space Mono', monospace; font-size: 12px; color: var(--text-dim); width: 24px; flex-shrink: 0; }
+  .iter-bar-wrap { flex: 1; height: 6px; background: var(--border); border-radius: 3px; overflow: hidden; }
+  .iter-bar { height: 100%; border-radius: 3px; }
+  .iter-r2 { font-family: 'Space Mono', monospace; font-size: 12px; color: var(--text-bright); width: 44px; text-align: right; flex-shrink: 0; }
+  .iter-tag { font-size: 9px; font-family: 'Space Mono', monospace; padding: 2px 6px; border-radius: 2px; flex-shrink: 0; }
+  .prediction-row { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--border); gap: 8px; }
+  .prediction-row:last-child { border-bottom: none; }
+  .pred-title { font-size: 12px; color: var(--text); flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pred-actual { font-family: 'Space Mono', monospace; font-size: 11px; color: var(--text-dim); width: 28px; text-align: center; }
+  .pred-arrow { color: var(--text-dim); font-size: 10px; }
+  .pred-value { font-family: 'Space Mono', monospace; font-size: 12px; font-weight: 700; width: 36px; text-align: right; }
+  .pred-error { font-family: 'Space Mono', monospace; font-size: 10px; padding: 1px 5px; border-radius: 2px; width: 36px; text-align: center; }
+  .error-good { background: rgba(34,197,94,0.15); color: var(--accent-green); }
+  .error-ok { background: rgba(234,179,8,0.15); color: var(--accent-yellow); }
+  .error-bad { background: rgba(239,68,68,0.15); color: var(--accent-red); }
+  .services-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .service-item { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--surface2); border-radius: 6px; border: 1px solid var(--border); }
+  .service-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+  .service-name { font-size: 11px; color: var(--text); font-weight: 600; }
+  .service-desc { font-size: 9px; color: var(--text-dim); font-family: 'Space Mono', monospace; }
+  .timing-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .timing-row:last-child { border-bottom: none; }
+  .timing-job { font-size: 11px; color: var(--text); flex: 1; font-family: 'Space Mono', monospace; }
+  .timing-bar-wrap { flex: 1; height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
+  .timing-bar { height: 100%; border-radius: 2px; }
+  .timing-dur { font-family: 'Space Mono', monospace; font-size: 11px; color: var(--text-dim); width: 40px; text-align: right; flex-shrink: 0; }
+
+  /* Workarounds */
+  .workarounds { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 24px; margin-bottom: 60px; animation: fadeUp 0.8s ease 0.5s both; }
+  .workaround-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 16px; }
+  .workaround-item { padding: 14px; background: var(--surface2); border-radius: 8px; border-left: 3px solid var(--accent-orange); }
+  .workaround-blocked { font-family: 'Space Mono', monospace; font-size: 10px; color: var(--accent-red); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 4px; }
+  .workaround-title { font-size: 13px; font-weight: 700; color: var(--text-bright); margin-bottom: 4px; }
+  .workaround-solution { font-size: 11px; color: var(--text-dim); line-height: 1.4; }
+  .workaround-solution span { color: var(--accent-green); font-weight: 600; }
+
+  /* Impact Section */
+  .impact-section { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 24px; margin-bottom: 60px; animation: fadeUp 0.8s ease 0.6s both; }
+  .impact-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 16px; }
+  .impact-card { background: var(--surface2); border: 1px solid var(--border); border-radius: 10px; padding: 20px; position: relative; overflow: hidden; transition: transform 0.2s, border-color 0.2s; }
+  .impact-card:hover { transform: translateY(-3px); }
+  .impact-card::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px; }
+  .impact-card.ic-orange::before { background: linear-gradient(90deg, var(--accent-orange), #ff9a6b); } .impact-card.ic-orange:hover { border-color: var(--accent-orange); }
+  .impact-card.ic-blue::before { background: linear-gradient(90deg, var(--accent-blue), #7dd3fc); } .impact-card.ic-blue:hover { border-color: var(--accent-blue); }
+  .impact-card.ic-green::before { background: linear-gradient(90deg, var(--accent-green), #86efac); } .impact-card.ic-green:hover { border-color: var(--accent-green); }
+  .impact-card.ic-purple::before { background: linear-gradient(90deg, var(--accent-purple), #d8b4fe); } .impact-card.ic-purple:hover { border-color: var(--accent-purple); }
+  .impact-card.ic-teal::before { background: linear-gradient(90deg, var(--accent-teal), #5eead4); } .impact-card.ic-teal:hover { border-color: var(--accent-teal); }
+  .impact-card.ic-yellow::before { background: linear-gradient(90deg, var(--accent-yellow), #fde68a); } .impact-card.ic-yellow:hover { border-color: var(--accent-yellow); }
+  .impact-number { font-size: 40px; font-weight: 800; line-height: 1; margin-bottom: 6px; font-family: 'Space Mono', monospace; }
+  .impact-card.ic-orange .impact-number { color: var(--accent-orange); }
+  .impact-card.ic-blue .impact-number { color: var(--accent-blue); }
+  .impact-card.ic-green .impact-number { color: var(--accent-green); }
+  .impact-card.ic-purple .impact-number { color: var(--accent-purple); }
+  .impact-card.ic-teal .impact-number { color: var(--accent-teal); }
+  .impact-card.ic-yellow .impact-number { color: var(--accent-yellow); }
+  .impact-title { font-size: 14px; font-weight: 700; color: var(--text-bright); margin-bottom: 8px; }
+  .impact-desc { font-size: 12px; color: var(--text-dim); line-height: 1.6; }
+  .impact-desc strong { color: var(--text); }
+
+  /* Footer */
+  .footer { text-align: center; padding: 40px 0; border-top: 1px solid var(--border); animation: fadeUp 0.8s ease 0.7s both; }
+  .footer-links { display: flex; justify-content: center; gap: 32px; margin-top: 16px; }
+  .footer-link { font-family: 'Space Mono', monospace; font-size: 12px; color: var(--accent-blue); text-decoration: none; border-bottom: 1px solid transparent; transition: border-color 0.2s; }
+  .footer-link:hover { border-color: var(--accent-blue); }
+
+  @keyframes fadeDown { from { opacity: 0; transform: translateY(-20px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+  @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+  @media (max-width: 1024px) { .impact-grid { grid-template-columns: repeat(2, 1fr); } .bottom-grid { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 900px) { .metrics-bar { grid-template-columns: repeat(3, 1fr); } .bottom-grid { grid-template-columns: 1fr; } .workaround-grid { grid-template-columns: 1fr; } .pipeline-flow { flex-direction: column; } .stage-arrow { transform: rotate(90deg); align-self: center; padding: 4px 0; } .use-cases { grid-template-columns: 1fr; } .modal-stats { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 600px) { .metrics-bar { grid-template-columns: repeat(2, 1fr); } .impact-grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <div class="header">
+    <div class="header-tag">AWS Data Engineering + ML Pipeline</div>
+    <h1>IMDb Movie Analytics<br><span>Architecture</span></h1>
+    <p>12.3M records → 309K clean movies → XGBoost R²=0.664 → Live predictions</p>
+  </div>
+
+  <div class="metrics-bar">
+    <div class="metric-card orange"><div class="metric-value">12.3M</div><div class="metric-label">Raw Records</div></div>
+    <div class="metric-card blue"><div class="metric-value">309K</div><div class="metric-label">Clean Movies</div></div>
+    <div class="metric-card green"><div class="metric-value">43</div><div class="metric-label">ML Features</div></div>
+    <div class="metric-card purple"><div class="metric-value">0.664</div><div class="metric-label">Model R²</div></div>
+    <div class="metric-card yellow"><div class="metric-value">0.786</div><div class="metric-label">RMSE</div></div>
+    <div class="metric-card teal"><div class="metric-value">~$1</div><div class="metric-label">Total Cost</div></div>
+  </div>
+
+  <div class="pipeline">
+    <div class="section-title">Pipeline Architecture — 10 Phases</div>
+    <div class="click-hint">↓ Click any phase card to see full details + real-world use cases ↓</div>
+    <div class="pipeline-flow">
+      <div class="pipeline-stage">
+        <div class="stage-box s1" onclick="openModal('s3')">
+          <div class="stage-status"></div>
+          <div class="stage-icon">🗄️</div>
+          <div class="stage-phase">Phase 1</div>
+          <div class="stage-name">Data Lake</div>
+          <div class="stage-service">AWS S3</div>
+          <div class="stage-detail">3 buckets<br>Raw/Processed/Features<br>Bronze-Silver-Gold</div>
+          <div class="stage-click-hint">click for details</div>
+        </div>
+      </div>
+      <div class="stage-arrow">→</div>
+      <div class="pipeline-stage">
+        <div class="stage-box s2" onclick="openModal('glue')">
+          <div class="stage-status"></div>
+          <div class="stage-icon">⚙️</div>
+          <div class="stage-phase">Phase 2</div>
+          <div class="stage-name">ETL Pipeline</div>
+          <div class="stage-service">AWS Glue</div>
+          <div class="stage-detail">PySpark<br>12.3M → 309K<br>Parquet by decade</div>
+          <div class="stage-click-hint">click for details</div>
+        </div>
+      </div>
+      <div class="stage-arrow">→</div>
+      <div class="pipeline-stage">
+        <div class="stage-box s3" onclick="openModal('athena')">
+          <div class="stage-status"></div>
+          <div class="stage-icon">🔍</div>
+          <div class="stage-phase">Phase 3</div>
+          <div class="stage-name">Warehouse</div>
+          <div class="stage-service">AWS Athena</div>
+          <div class="stage-detail">Serverless SQL<br>6 analytical views<br>Redshift workaround</div>
+          <div class="stage-click-hint">click for details</div>
+        </div>
+      </div>
+      <div class="stage-arrow">→</div>
+      <div class="pipeline-stage">
+        <div class="stage-box s4" onclick="openModal('features')">
+          <div class="stage-status"></div>
+          <div class="stage-icon">🔧</div>
+          <div class="stage-phase">Phase 4-5</div>
+          <div class="stage-name">ML Features</div>
+          <div class="stage-service">Glue + XGBoost</div>
+          <div class="stage-detail">43 features<br>Director reputation<br>500MB in cloud</div>
+          <div class="stage-click-hint">click for details</div>
+        </div>
+      </div>
+      <div class="stage-arrow">→</div>
+      <div class="pipeline-stage">
+        <div class="stage-box s5" onclick="openModal('sagemaker')">
+          <div class="stage-status"></div>
+          <div class="stage-icon">🤖</div>
+          <div class="stage-phase">Phase 5-6</div>
+          <div class="stage-name">Train + Deploy</div>
+          <div class="stage-service">SageMaker</div>
+          <div class="stage-detail">ml.m5.xlarge<br>RMSE=0.786<br>&lt;100ms latency</div>
+          <div class="stage-click-hint">click for details</div>
+        </div>
+      </div>
+      <div class="stage-arrow">→</div>
+      <div class="pipeline-stage">
+        <div class="stage-box s6" onclick="openModal('monitoring')">
+          <div class="stage-status"></div>
+          <div class="stage-icon">📊</div>
+          <div class="stage-phase">Phase 7-8</div>
+          <div class="stage-name">Dashboards</div>
+          <div class="stage-service">Grafana + CW</div>
+          <div class="stage-detail">5 dashboards<br>CloudWatch alarms<br>SNS alerts</div>
+          <div class="stage-click-hint">click for details</div>
+        </div>
+      </div>
+      <div class="stage-arrow">→</div>
+      <div class="pipeline-stage">
+        <div class="stage-box s7" onclick="openModal('orchestration')">
+          <div class="stage-status"></div>
+          <div class="stage-icon">⚡</div>
+          <div class="stage-phase">Phase 9</div>
+          <div class="stage-name">Automation</div>
+          <div class="stage-service">Lambda + EB</div>
+          <div class="stage-detail">Daily 2am UTC<br>~16 min total<br>Zero intervention</div>
+          <div class="stage-click-hint">click for details</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Bottom Grid -->
+  <div class="bottom-grid">
+    <div class="card">
+      <div class="card-header">
+        <span class="card-icon">📈</span>
+        <div><div class="card-title">Model Iterations</div><div class="card-subtitle">R² improvement across versions</div></div>
+      </div>
+      <div class="iteration"><div class="iter-version">v1</div><div class="iter-bar-wrap"><div class="iter-bar" style="width:46%;background:#ef4444;"></div></div><div class="iter-r2">0.306</div><div class="iter-tag" style="background:rgba(239,68,68,0.15);color:#ef4444;">baseline</div></div>
+      <div class="iteration"><div class="iter-version">v2</div><div class="iter-bar-wrap"><div class="iter-bar" style="width:46%;background:#ef4444;"></div></div><div class="iter-r2">0.306</div><div class="iter-tag" style="background:rgba(239,68,68,0.15);color:#ef4444;">+interact</div></div>
+      <div class="iteration"><div class="iter-version">v3</div><div class="iter-bar-wrap"><div class="iter-bar" style="width:70%;background:#eab308;"></div></div><div class="iter-r2">0.462</div><div class="iter-tag" style="background:rgba(234,179,8,0.15);color:#eab308;">50k filter</div></div>
+      <div class="iteration"><div class="iter-version">v4</div><div class="iter-bar-wrap"><div class="iter-bar" style="width:100%;background:#22c55e;"></div></div><div class="iter-r2">0.664</div><div class="iter-tag" style="background:rgba(34,197,94,0.15);color:#22c55e;">+director</div></div>
+      <div style="margin-top:16px;padding:12px;background:var(--surface2);border-radius:6px;border:1px solid var(--border);">
+        <div style="font-size:11px;color:var(--text-dim);font-family:'Space Mono',monospace;margin-bottom:4px;">KEY INSIGHT</div>
+        <div style="font-size:12px;color:var(--text);line-height:1.5;">Director reputation was the missing signal. Adding 6 director features → <span style="color:var(--accent-green);font-weight:700;">117% R² improvement</span></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header">
+        <span class="card-icon">🎯</span>
+        <div><div class="card-title">Live Endpoint Predictions</div><div class="card-subtitle">Actual vs predicted ratings</div></div>
+      </div>
+      <div class="prediction-row"><div class="pred-title">Schindler's List</div><div class="pred-actual">9.0</div><div class="pred-arrow">→</div><div class="pred-value" style="color:var(--accent-green);">9.11</div><div class="pred-error error-good">±0.11</div></div>
+      <div class="prediction-row"><div class="pred-title">The Notebook</div><div class="pred-actual">7.8</div><div class="pred-arrow">→</div><div class="pred-value" style="color:var(--accent-green);">7.88</div><div class="pred-error error-good">±0.08</div></div>
+      <div class="prediction-row"><div class="pred-title">The Dark Knight</div><div class="pred-actual">9.0</div><div class="pred-arrow">→</div><div class="pred-value" style="color:var(--accent-green);">8.58</div><div class="pred-error error-good">±0.42</div></div>
+      <div class="prediction-row"><div class="pred-title">Transformers</div><div class="pred-actual">7.0</div><div class="pred-arrow">→</div><div class="pred-value" style="color:var(--accent-yellow);">7.33</div><div class="pred-error error-ok">±0.33</div></div>
+      <div class="prediction-row"><div class="pred-title">Paranormal Activity</div><div class="pred-actual">6.3</div><div class="pred-arrow">→</div><div class="pred-value" style="color:var(--accent-red);">5.42</div><div class="pred-error error-bad">±0.88</div></div>
+      <div class="prediction-row"><div class="pred-title">Indie Drama 2023</div><div class="pred-actual">N/A</div><div class="pred-arrow">→</div><div class="pred-value" style="color:var(--accent-blue);">5.60</div><div class="pred-error" style="background:rgba(59,130,246,0.15);color:var(--accent-blue);">new</div></div>
+      <div style="margin-top:14px;display:flex;gap:8px;">
+        <div style="flex:1;padding:10px;background:var(--surface2);border-radius:6px;text-align:center;"><div style="font-family:'Space Mono',monospace;font-size:18px;color:var(--accent-green);font-weight:700;">0.40</div><div style="font-size:9px;color:var(--text-dim);font-family:'Space Mono',monospace;text-transform:uppercase;">avg error</div></div>
+        <div style="flex:1;padding:10px;background:var(--surface2);border-radius:6px;text-align:center;"><div style="font-family:'Space Mono',monospace;font-size:18px;color:var(--accent-blue);font-weight:700;">&lt;100ms</div><div style="font-size:9px;color:var(--text-dim);font-family:'Space Mono',monospace;text-transform:uppercase;">latency</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header">
+        <span class="card-icon">☁️</span>
+        <div><div class="card-title">AWS Services Used</div><div class="card-subtitle">Full stack breakdown</div></div>
+      </div>
+      <div class="services-grid">
+        <div class="service-item"><div class="service-dot" style="background:var(--accent-orange);"></div><div><div class="service-name">S3</div><div class="service-desc">Data lake</div></div></div>
+        <div class="service-item"><div class="service-dot" style="background:var(--accent-blue);"></div><div><div class="service-name">Glue</div><div class="service-desc">ETL / PySpark</div></div></div>
+        <div class="service-item"><div class="service-dot" style="background:var(--accent-purple);"></div><div><div class="service-name">Athena</div><div class="service-desc">SQL warehouse</div></div></div>
+        <div class="service-item"><div class="service-dot" style="background:var(--accent-green);"></div><div><div class="service-name">SageMaker</div><div class="service-desc">Train + serve</div></div></div>
+        <div class="service-item"><div class="service-dot" style="background:var(--accent-yellow);"></div><div><div class="service-name">Lambda</div><div class="service-desc">Orchestrator</div></div></div>
+        <div class="service-item"><div class="service-dot" style="background:var(--accent-teal);"></div><div><div class="service-name">EventBridge</div><div class="service-desc">Scheduler</div></div></div>
+        <div class="service-item"><div class="service-dot" style="background:var(--accent-red);"></div><div><div class="service-name">CloudWatch</div><div class="service-desc">Monitoring</div></div></div>
+        <div class="service-item"><div class="service-dot" style="background:#ec4899;"></div><div><div class="service-name">SNS</div><div class="service-desc">Alerts</div></div></div>
+      </div>
+      <div style="margin-top:16px;">
+        <div style="font-family:'Space Mono',monospace;font-size:10px;color:var(--text-dim);text-transform:uppercase;letter-spacing:1px;margin-bottom:10px;">Pipeline Run Duration</div>
+        <div class="timing-row"><div class="timing-job">ETL</div><div class="timing-bar-wrap"><div class="timing-bar" style="width:29%;background:var(--accent-orange);"></div></div><div class="timing-dur">193s</div></div>
+        <div class="timing-row"><div class="timing-job">Features</div><div class="timing-bar-wrap"><div class="timing-bar" style="width:8%;background:var(--accent-blue);"></div></div><div class="timing-dur">60s</div></div>
+        <div class="timing-row"><div class="timing-job">Director</div><div class="timing-bar-wrap"><div class="timing-bar" style="width:100%;background:var(--accent-purple);"></div></div><div class="timing-dur">671s</div></div>
+        <div class="timing-row"><div class="timing-job" style="color:var(--text-bright);font-weight:700;">Total</div><div class="timing-bar-wrap"><div class="timing-bar" style="width:100%;background:linear-gradient(90deg,var(--accent-orange),var(--accent-purple));"></div></div><div class="timing-dur" style="color:var(--text-bright);">~16m</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Workarounds -->
+  <div class="workarounds">
+    <div class="section-title">Student Account Workarounds — Engineering Judgment</div>
+    <div class="workaround-grid">
+      <div class="workaround-item">
+        <div class="workaround-blocked">⛔ Blocked</div>
+        <div class="workaround-title">Amazon Redshift</div>
+        <div class="workaround-solution">OptInRequired error on student account.<br>→ <span>Replaced with Athena</span> — same SQL, serverless, cheaper for intermittent queries. DDL preserved for migration.</div>
+      </div>
+      <div class="workaround-item">
+        <div class="workaround-blocked">⛔ Blocked</div>
+        <div class="workaround-title">Amazon QuickSight</div>
+        <div class="workaround-solution">Credit card required even for free trial.<br>→ <span>Replaced with Grafana Cloud</span> — free tier, public URLs, more relevant for DE roles.</div>
+      </div>
+      <div class="workaround-item">
+        <div class="workaround-blocked">⚠️ Bottleneck</div>
+        <div class="workaround-title">500MB Local Download</div>
+        <div class="workaround-solution">title.principals.tsv.gz took 15+ min to download every run.<br>→ <span>Moved processing to Glue</span> — cloud processes 500MB, downloads only 17MB output.</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Impact Section -->
+  <div class="impact-section">
+    <div class="section-title">Impact — What This Project Demonstrates</div>
+    <div class="impact-grid">
+      <div class="impact-card ic-orange">
+        <div class="impact-number">117%</div>
+        <div class="impact-title">Model Improvement via Domain Knowledge</div>
+        <div class="impact-desc">Iterated through 4 model versions. Identified that <strong>director reputation</strong> — not more feature engineering — was the missing signal. R² went from 0.306 to 0.664.</div>
+      </div>
+      <div class="impact-card ic-blue">
+        <div class="impact-number">97.5%</div>
+        <div class="impact-title">Data Reduction with Quality Preservation</div>
+        <div class="impact-desc">Filtered 12.3M raw records down to <strong>309K clean movies</strong> — 97.5% reduction — while maintaining 99%+ completeness on all critical fields through quality thresholds.</div>
+      </div>
+      <div class="impact-card ic-green">
+        <div class="impact-number">0</div>
+        <div class="impact-title">Manual Interventions After Deployment</div>
+        <div class="impact-desc">EventBridge + Lambda orchestration runs the <strong>full 16-minute pipeline daily at 2am UTC</strong> with automatic SNS failure alerts — zero human involvement required.</div>
+      </div>
+      <div class="impact-card ic-purple">
+        <div class="impact-number">10x</div>
+        <div class="impact-title">Storage Compression via Parquet</div>
+        <div class="impact-desc">Converting raw TSV files to <strong>Parquet with decade partitioning</strong> achieves 10x compression. Athena queries scan only relevant partitions, reducing cost and latency.</div>
+      </div>
+      <div class="impact-card ic-teal">
+        <div class="impact-number">±0.11</div>
+        <div class="impact-title">Best Prediction Error on Famous Films</div>
+        <div class="impact-desc">Live SageMaker endpoint predicted <strong>Schindler's List at 9.11 vs 9.0 actual</strong>. The Notebook at 7.88 vs 7.8. Model generalizes well to unseen blockbusters.</div>
+      </div>
+      <div class="impact-card ic-yellow">
+        <div class="impact-number">~$1</div>
+        <div class="impact-title">Full Pipeline Cost on AWS</div>
+        <div class="impact-desc">Entire project — ETL, ML training, endpoint deployment, monitoring — cost <strong>under $1 total</strong> using serverless-first architecture (Athena, Lambda, Glue on-demand).</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <div style="font-family:'Space Mono',monospace;font-size:11px;color:var(--text-dim);">VARUN VADDI — IMDb Movie Analytics Pipeline</div>
+    <div class="footer-links">
+      <a href="https://github.com/varunvaddi/IMDb-Movie-Analytics" class="footer-link">GitHub →</a>
+      <a href="https://varunvaddi.grafana.net" class="footer-link">Grafana Dashboards →</a>
+    </div>
+  </div>
+</div>
+
+<!-- Modal -->
+<div class="modal-overlay" id="modal-overlay" onclick="closeModalOutside(event)">
+  <div class="modal" id="modal-content">
+    <div class="modal-header">
+      <div class="modal-phase-tag" id="modal-phase"></div>
+      <div class="modal-title" id="modal-title"></div>
+      <div class="modal-service-tag" id="modal-service"></div>
+      <button class="modal-close" onclick="closeModal()">✕</button>
+    </div>
+    <div class="modal-body" id="modal-body"></div>
+  </div>
+</div>
+
+<script>
+const modals = {
+  s3: {
+    phase: 'Phase 1',
+    title: 'S3 Data Lake',
+    service: 'AWS S3',
+    serviceColor: 'rgba(255,107,43,0.15); color:#ff6b2b',
+    stats: [
+      { value: '3', label: 'S3 Buckets', color: '#ff6b2b' },
+      { value: '525MB', label: 'Raw Data', color: '#ff6b2b' },
+      { value: '10x', label: 'Compression', color: '#22c55e' }
+    ],
+    description: 'Built a three-tier data lake using Amazon S3 following the Bronze/Silver/Gold (Raw/Processed/Features) architecture pattern. Raw IMDb datasets (12.3M records across 3 TSV files) are stored in the raw bucket as-is. Processed Parquet files partitioned by decade live in the processed bucket. Engineered ML features are stored in the features bucket.',
+    steps: [
+      'Created 3 S3 buckets: imdb-pipeline-raw, imdb-pipeline-processed, imdb-pipeline-features',
+      'Downloaded 3 IMDb datasets: title.basics (218MB), title.ratings (8MB), name.basics (299MB)',
+      'Uploaded raw TSV.GZ files preserving original format for full reproducibility',
+      'Partitioned processed Parquet output by decade (1900–2020) for Athena partition pruning',
+      'Stored ML feature Parquet files and SageMaker training data in separate prefixes',
+      'Each tier independently queryable — processed data accessible without re-running ETL'
+    ],
+    usecases: [
+      { industry: 'Media & Entertainment', title: 'Content Recommendation', desc: 'Netflix and Hulu store viewing history and metadata in S3 data lakes to feed recommendation algorithms at scale.' },
+      { industry: 'E-Commerce', title: 'Product Catalog Storage', desc: 'Marketplaces store product listings, reviews, and images in S3 as raw data before ETL processing into search indexes.' },
+      { industry: 'Healthcare', title: 'Patient Data Lake', desc: 'Hospitals store EHR data, imaging files, and lab results in S3 with Bronze/Silver/Gold tiers for HIPAA-compliant processing.' },
+      { industry: 'Finance', title: 'Transaction Archive', desc: 'Banks store billions of daily transactions in S3 Parquet, partitioned by date for cheap long-term retention and compliance.' }
+    ],
+    decision: 'Bronze/Silver/Gold pattern chosen over a single bucket because each tier is independently queryable, reprocessable without touching upstream data, and maps cleanly to data quality guarantees. Raw data is never modified — always reprocessable from source.'
+  },
+  glue: {
+    phase: 'Phase 2',
+    title: 'Glue ETL Pipeline',
+    service: 'AWS Glue (PySpark)',
+    serviceColor: 'rgba(59,130,246,0.15); color:#3b82f6',
+    stats: [
+      { value: '12.3M', label: 'Input Records', color: '#3b82f6' },
+      { value: '309K', label: 'Clean Movies', color: '#22c55e' },
+      { value: '193s', label: 'Job Duration', color: '#eab308' }
+    ],
+    description: 'Built a PySpark ETL job on AWS Glue that reads raw IMDb TSV files from S3, applies quality filters, joins datasets, engineers initial features, and writes clean Parquet output partitioned by decade. The Glue Data Catalog automatically catalogs the schema for Athena querying. 12.3M raw records filtered to 309K quality-verified movies.',
+    steps: [
+      'Created IAM role IMDbGlueRole with S3 + Glue + CloudWatch permissions',
+      'Wrote PySpark ETL script: filter titleType=movie, numVotes≥10, year 1900–2024',
+      'Inner join title.basics + title.ratings on tconst (IMDb movie ID)',
+      'Type casting, null handling, and quality threshold validation',
+      'Engineered initial features: decade, rating_tier, runtime_bucket, is_high_rated, vote_tier',
+      'Output: 309,398 movies as Parquet partitioned by decade — 10x compression vs CSV',
+      'Created Glue Crawler to catalog schema in Data Catalog — enables Athena SQL queries'
+    ],
+    usecases: [
+      { industry: 'Streaming Platforms', title: 'Daily Content Ingestion', desc: 'Streaming platforms run nightly Glue jobs to process millions of new viewing events, likes, and ratings into clean analytics tables.' },
+      { industry: 'Retail', title: 'Product Data Normalization', desc: 'Marketplaces use Glue PySpark to clean and standardize product listings from thousands of sellers into a unified searchable catalog.' },
+      { industry: 'AdTech', title: 'Clickstream Processing', desc: 'Ad networks process billions of daily impressions and clicks through Glue to compute campaign performance metrics for billing.' },
+      { industry: 'Logistics', title: 'Supply Chain ETL', desc: 'Shipping companies transform raw GPS, warehouse scan, and order data into clean operational datasets for routing optimization.' }
+    ],
+    decision: 'AWS Glue chosen over EMR because it is fully managed PySpark — no cluster configuration, auto-scales workers, pay per use. For 309K movies, 2x G.1X workers ran in under 4 minutes at ~$0.15/run. EMR would require manual cluster management for the same workload.'
+  },
+  athena: {
+    phase: 'Phase 3',
+    title: 'Athena Warehouse Layer',
+    service: 'AWS Athena (Serverless SQL)',
+    serviceColor: 'rgba(168,85,247,0.15); color:#a855f7',
+    stats: [
+      { value: '6', label: 'Analytical Views', color: '#a855f7' },
+      { value: '$0.01', label: 'Query Cost', color: '#22c55e' },
+      { value: '0', label: 'Infra to Manage', color: '#3b82f6' }
+    ],
+    description: 'Built 6 analytical SQL views on top of the Glue-processed Parquet data using AWS Athena — a serverless SQL engine that queries S3 directly with no infrastructure. This replaced Redshift (blocked on student account) while providing identical analytical functionality. Athena scans only the relevant decade partitions, minimizing both cost and query time. Connected to Grafana for live dashboard queries.',
+    steps: [
+      'Created Athena results bucket for query output storage',
+      'Built v_decade_stats: movie counts, avg ratings, vote totals by decade (1900–2020)',
+      'Built v_genre_stats: genre performance metrics with minimum vote and count thresholds',
+      'Built v_movies_summary: full movie detail view for ad-hoc exploration queries',
+      'Built v_top_movies: high-vote movies (50k+ threshold) for ML model filtering',
+      'Built v_qs_rating_distribution and v_qs_yearly_output for Grafana dashboards',
+      'Connected Grafana Cloud to Athena — live dashboard queries on S3 Parquet data'
+    ],
+    usecases: [
+      { industry: 'Analytics Teams', title: 'Ad-Hoc Business Queries', desc: 'Data analysts query petabytes of S3 data with standard SQL — no cluster to spin up. Pay only for bytes scanned per query.' },
+      { industry: 'DevOps', title: 'Log Analysis at Scale', desc: 'Engineering teams query application logs, CloudTrail audit logs, and ALB access logs directly in S3 with Athena — no log management tool needed.' },
+      { industry: 'Data Science', title: 'Feature Distribution Exploration', desc: 'Data scientists use Athena to explore large datasets and validate feature distributions before committing compute to model training.' },
+      { industry: 'Finance', title: 'Compliance Reporting', desc: 'Finance teams run SQL against archived transaction data in S3 to produce regulatory reports without spinning up or paying for a persistent warehouse.' }
+    ],
+    decision: 'Athena over Redshift: Serverless means $0 when idle — perfect for intermittent analytics. Redshift costs ~$0.25/hour even when not querying. Athena is architecturally correct for querying S3 Parquet data — not just a student account workaround. Redshift DDL preserved for migration when needed.'
+  },
+  features: {
+    phase: 'Phases 4–5',
+    title: 'Feature Engineering + ML Training',
+    service: 'AWS Glue + XGBoost',
+    serviceColor: 'rgba(34,197,94,0.15); color:#22c55e',
+    stats: [
+      { value: '43', label: 'ML Features', color: '#22c55e' },
+      { value: '0.664', label: 'Final R²', color: '#22c55e' },
+      { value: '4', label: 'Model Versions', color: '#eab308' }
+    ],
+    description: 'Engineered 43 ML features across 5 categories: genre one-hot encoding (15 features), temporal features (year normalized, era flags, decade dummies), runtime features (normalized, short/epic flags), vote-based popularity features (log transform, binned, composite score), and director reputation features. The director features were the key breakthrough — computed via a dedicated Glue job processing the 500MB title.principals dataset in the cloud.',
+    steps: [
+      'v1 baseline: 28 features (genre, year, runtime, votes) → R²=0.306, documentary dominated at 44% importance',
+      'v2 interactions: +9 features (votes², genre combos, popularity_score) → R²=0.306, no improvement',
+      'v3 quality filter: restricted to 50k+ vote movies (4.4K movies) → R²=0.462, quality insight',
+      'Built Glue job to process title.principals (500MB) for director stats — ran in cloud, avoided 15min local download',
+      'Director features: avg_rating, hit_rate, movie_count, votes_log, has_known_director, max_rating',
+      'v4 final: 43 features, all 309K movies, R²=0.664, RMSE=0.786, MAE=0.550 (117% improvement)',
+      'SageMaker validation: train RMSE=0.778, val RMSE=0.787, gap=0.008 — no overfitting confirmed'
+    ],
+    usecases: [
+      { industry: 'Streaming', title: 'Content Quality Scoring', desc: 'Netflix uses director and cast track records as features to predict whether new content will achieve target engagement and retention rates.' },
+      { industry: 'Film Investment', title: 'Box Office Prediction', desc: 'Studios use director reputation, genre, budget tier, and release timing as features to predict opening weekend revenue before greenlighting.' },
+      { industry: 'Publishing', title: 'Book Success Prediction', desc: 'Publishers use author track record, genre, publisher tier, and seasonal timing to predict book sales before committing to print runs.' },
+      { industry: 'Music', title: 'Hit Song Prediction', desc: 'Labels use artist history, genre, producer reputation, and audio features to predict chart performance and guide marketing spend allocation.' }
+    ],
+    decision: 'Processing title.principals in Glue (cloud) vs locally was the right call: the 500MB file took 15+ minutes to download every run locally. Glue processed it in 677s in the cloud and output only 17MB of director stats — 30x smaller. The key ML lesson: domain knowledge (who directed it) beats mathematical feature transformations every time.'
+  },
+  sagemaker: {
+    phase: 'Phases 5–6',
+    title: 'SageMaker Train + Deploy',
+    service: 'AWS SageMaker',
+    serviceColor: 'rgba(234,179,8,0.15); color:#eab308',
+    stats: [
+      { value: '0.786', label: 'Val RMSE', color: '#eab308' },
+      { value: '0.008', label: 'Train/Val Gap', color: '#22c55e' },
+      { value: '<100ms', label: 'Inference', color: '#3b82f6' }
+    ],
+    description: 'Trained the final XGBoost model on SageMaker using the AWS native XGBoost container — no custom code packaging required, just hyperparameters. Model artifact stored in S3. Deployed as a real-time REST endpoint on ml.t2.medium with sub-100ms inference latency. Built a Lambda wrapper that handles feature engineering before calling the endpoint. Endpoint deleted after testing to control costs — model artifact preserved in S3 for re-deployment.',
+    steps: [
+      'Converted Parquet training data to headerless CSV (required format for SageMaker built-in XGBoost)',
+      'Uploaded 247K train / 62K test rows to S3 training-data-v4-csv/ prefix',
+      'Launched training job imdb-xgb-v4-20260224-122552 on ml.m5.xlarge (~$0.23)',
+      'Hyperparameters: 500 rounds, depth=5, eta=0.05, subsample=0.8, colsample_bytree=0.7',
+      'Train RMSE=0.778, Validation RMSE=0.787 — gap of 0.008 confirms no overfitting',
+      'Deployed endpoint imdb-rating-predictor on ml.t2.medium (~$0.05/hr)',
+      'Validated: Schindler\'s List 9.11, Dark Knight 8.58, Notebook 7.88, avg error 0.40',
+      'Built Lambda handler for feature engineering + endpoint invocation in production pipeline'
+    ],
+    usecases: [
+      { industry: 'E-Commerce', title: 'Product Ranking API', desc: 'Amazon uses SageMaker endpoints to serve real-time product ranking scores to search results pages at millisecond latency for every query.' },
+      { industry: 'Finance', title: 'Real-Time Fraud Detection', desc: 'Banks deploy fraud detection models as SageMaker endpoints, scoring each transaction in real-time as it passes through payment systems.' },
+      { industry: 'Healthcare', title: 'Diagnostic Risk Scoring', desc: 'Hospitals call SageMaker endpoints during patient intake to flag high-risk cases for immediate physician review based on vitals and history.' },
+      { industry: 'Marketing', title: 'Lead Scoring API', desc: 'CRM platforms call ML endpoints to score inbound leads in real-time, routing high-value prospects to senior sales reps within seconds of contact.' }
+    ],
+    decision: 'Used AWS native XGBoost container instead of custom sklearn container. Native container requires only hyperparameters — no code packaging, no dependency management. The sklearn container failed because xgboost was not installed. Native containers are always the first choice for standard algorithms on SageMaker.'
+  },
+  monitoring: {
+    phase: 'Phases 7–8',
+    title: 'Dashboards + Monitoring',
+    service: 'Grafana Cloud + CloudWatch',
+    serviceColor: 'rgba(20,184,166,0.15); color:#14b8a6',
+    stats: [
+      { value: '5', label: 'Grafana Dashboards', color: '#14b8a6' },
+      { value: '3', label: 'CW Alarms', color: '#ef4444' },
+      { value: '1', label: 'SNS Topic', color: '#ec4899' }
+    ],
+    description: 'Built 5 Grafana Cloud dashboards connected to Athena for business analytics, plus a CloudWatch dashboard for pipeline health monitoring. Grafana replaced QuickSight (blocked on student account) and is actually more appropriate for a data engineering portfolio — it\'s the industry standard for pipeline observability. Configured SNS alerting so any Glue job failure sends an immediate email with error context.',
+    steps: [
+      'Connected Grafana Cloud to Athena via AWS plugin (access key auth, us-east-1)',
+      'Dashboard 1: IMDb Movie Analytics — 6 panels (decade trends, genre analysis, vote tiers)',
+      'Dashboard 2: Genre Analysis — top genres by avg rating and hit rate (7.0+)',
+      'Dashboard 3: ML Model Performance — iteration history table, live endpoint predictions',
+      'Dashboard 4: Pipeline Monitoring — Glue metrics (completed tasks, elapsed time, failed tasks)',
+      'Dashboard 5: ML Model Monitoring — RMSE, R², feature importance rankings',
+      'Created CloudWatch dashboard IMDb-Pipeline-Monitoring with Glue + S3 metrics',
+      'Created SNS topic imdb-pipeline-alerts, set CloudWatch alarms on numFailedTasks for all 3 Glue jobs'
+    ],
+    usecases: [
+      { industry: 'Data Engineering', title: 'Pipeline Health Monitoring', desc: 'Data engineering teams use Grafana + CloudWatch to monitor ETL success rates, data freshness SLAs, and row count anomalies across all pipelines.' },
+      { industry: 'SaaS Products', title: 'Product Analytics Dashboard', desc: 'Product teams use Grafana connected to data warehouses to track DAU, feature adoption, retention cohorts, and funnel metrics in real-time.' },
+      { industry: 'Platform Engineering', title: 'Infrastructure Observability', desc: 'Platform teams monitor CPU, memory, request latency, and error rates across all services with CloudWatch metrics visualized in Grafana.' },
+      { industry: 'ML Operations', title: 'Model Performance Tracking', desc: 'MLOps teams track prediction distributions, feature importance drift, and accuracy degradation over time to detect when models need retraining.' }
+    ],
+    decision: 'Grafana over QuickSight for this project: Grafana is the industry standard for data engineering pipeline monitoring, supports CloudWatch natively, has a free tier with public dashboard URLs, and demonstrates more relevant skills for DE roles. QuickSight DDL and connection config preserved for migration to a full AWS account.'
+  },
+  orchestration: {
+    phase: 'Phase 9',
+    title: 'Lambda + EventBridge Orchestration',
+    service: 'AWS Lambda + EventBridge',
+    serviceColor: 'rgba(239,68,68,0.15); color:#ef4444',
+    stats: [
+      { value: '~16m', label: 'Full Pipeline', color: '#ef4444' },
+      { value: 'Daily', label: '2am UTC', color: '#eab308' },
+      { value: '0', label: 'Manual Steps', color: '#22c55e' }
+    ],
+    description: 'Built a Lambda orchestrator (Python 3.11) that runs all 3 Glue jobs in strict sequence with polling, error handling, and SNS notifications. EventBridge fires the Lambda daily at 2am UTC using a cron expression. If any job fails, the pipeline stops immediately and sends an email with the job name, error message, and context of previous successful steps.',
+    steps: [
+      'Created IAM role IMDbLambdaRole with Glue + SNS + CloudWatch + Lambda permissions',
+      'Wrote pipeline_orchestrator.py: start ETL → poll (30s intervals) → start Features → poll → start Director → poll',
+      'Failure handling: stops pipeline immediately, sends SNS alert with job name + AWS error message',
+      'Success handling: sends SNS summary with all 3 job durations, total runtime, and Grafana link',
+      'Deployed Lambda with 900s timeout (longer than full pipeline), 256MB memory',
+      'Created EventBridge rule: cron(0 2 * * ? *) — fires daily at 2am UTC',
+      'Connected EventBridge to Lambda via resource-based IAM policy',
+      'Verified: 2 full pipeline runs completed successfully, avg ~16 minutes, both sent SNS success emails'
+    ],
+    usecases: [
+      { industry: 'Data Engineering', title: 'Nightly ETL Automation', desc: 'Every major company runs nightly data pipelines. Lambda + EventBridge is the lightweight alternative to Airflow for simple sequential pipelines without the operational overhead.' },
+      { industry: 'Finance', title: 'End-of-Day Batch Processing', desc: 'Banks trigger end-of-day settlement jobs via EventBridge: process all transactions → reconcile → generate regulatory reports → archive.' },
+      { industry: 'Marketing Analytics', title: 'Daily Report Generation', desc: 'Marketing platforms schedule daily aggregation pipelines: new campaign data arrives → Glue ETL → Athena views refreshed → Grafana dashboards updated.' },
+      { industry: 'ML Operations', title: 'Automated Retraining Pipeline', desc: 'ML teams schedule weekly retraining: new data arrives → features recomputed → model retrained → SageMaker endpoint updated → Slack notification sent.' }
+    ],
+    decision: 'Lambda + EventBridge over Apache Airflow or AWS Step Functions: the pipeline is strictly sequential with no parallelism or branching. Lambda is free tier, zero infrastructure to manage, and the orchestration logic fits in ~100 lines of Python. Airflow requires a managed environment ($50+/month). Step Functions would work but adds complexity without benefit for a linear 3-job pipeline.'
+  }
+};
+
+function openModal(key) {
+  const data = modals[key];
+  if (!data) return;
+
+  document.getElementById('modal-phase').textContent = data.phase;
+  document.getElementById('modal-title').textContent = data.title;
+  document.getElementById('modal-service').textContent = data.service;
+  document.getElementById('modal-service').style.cssText = `background:${data.serviceColor}; padding:3px 10px; border-radius:4px; font-family:'Space Mono',monospace; font-size:11px; display:inline-block;`;
+
+  const statsHTML = data.stats.map(s => `
+    <div class="modal-stat">
+      <div class="modal-stat-value" style="color:${s.color}">${s.value}</div>
+      <div class="modal-stat-label">${s.label}</div>
+    </div>`).join('');
+
+  const stepsHTML = data.steps.map((s, i) => `
+    <li class="modal-step">
+      <div class="modal-step-num">${i+1}</div>
+      <div>${s}</div>
+    </li>`).join('');
+
+  const ucHTML = data.usecases.map(uc => `
+    <div class="use-case">
+      <div class="use-case-industry">${uc.industry}</div>
+      <div class="use-case-title">${uc.title}</div>
+      <div class="use-case-desc">${uc.desc}</div>
+    </div>`).join('');
+
+  document.getElementById('modal-body').innerHTML = `
+    <div class="modal-section">
+      <div class="modal-stats">${statsHTML}</div>
+      <p class="modal-description">${data.description}</p>
+    </div>
+    <div class="modal-section">
+      <div class="modal-section-title">What We Built — Step by Step</div>
+      <ul class="modal-steps">${stepsHTML}</ul>
+    </div>
+    <div class="modal-section">
+      <div class="modal-section-title">Real-World Use Cases</div>
+      <div class="use-cases">${ucHTML}</div>
+    </div>
+    <div class="decision-box">
+      <div class="decision-label">⚡ Key Engineering Decision</div>
+      <div class="decision-text">${data.decision}</div>
+    </div>`;
+
+  document.getElementById('modal-overlay').classList.add('active');
+  document.body.style.overflow = 'hidden';
+}
+
+function closeModal() {
+  document.getElementById('modal-overlay').classList.remove('active');
+  document.body.style.overflow = '';
+}
+
+function closeModalOutside(e) {
+  if (e.target === document.getElementById('modal-overlay')) closeModal();
+}
+
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+</script>
+</body>
+</html>
